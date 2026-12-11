@@ -88,17 +88,206 @@ button:disabled{opacity:.5;cursor:default}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.fx,.ball{display:none}}
 </style></head><body>
 <header><div class="hd"><button class="mb" data-a="side" aria-label="メニュー"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 5h16M3 11h16M3 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button><h1>草野球成績</h1></div><div class="sum" id="sum"></div></header>
+<div id="authbar"></div>
 <main id="app"></main>
+
+function showAuth(message){
+  document.getElementById('app').style.display='none';
+  document.getElementById('tabs').style.display='none';
+
+  var box=document.getElementById('authbar');
+  box.innerHTML=`
+    <div class="card" style="max-width:440px;margin:20px auto;padding:18px">
+      <h2>草野球成績アプリ ログイン</h2>
+      <form id="authForm">
+        <input id="authEmail" type="email" required
+          placeholder="メールアドレス" style="width:100%;margin-bottom:8px">
+        <input id="authPass" type="password" required minlength="6"
+          placeholder="パスワード（6文字以上）" style="width:100%;margin-bottom:10px">
+        <div class="row">
+          <button type="submit" name="mode" value="login">ログイン</button>
+          <button type="submit" name="mode" value="signup">新規登録</button>
+        </div>
+      </form>
+      <p id="authMsg" class="sub"></p>
+    </div>`;
+
+  document.getElementById('authMsg').textContent=message||'メールアドレスとパスワードを入力してください。';
+
+  document.getElementById('authForm').addEventListener('submit',async function(e){
+    e.preventDefault();
+    var email=document.getElementById('authEmail').value;
+    var password=document.getElementById('authPass').value;
+    var mode=e.submitter.value;
+    var result;
+
+    document.getElementById('authMsg').textContent='処理中...';
+
+    if(mode==='signup'){
+      result=await sb.auth.signUp({
+        email:email,
+        password:password,
+        options:{
+          emailRedirectTo:location.origin+location.pathname
+        }
+      });
+      if(!result.error){
+        document.getElementById('authMsg').textContent=
+          '登録しました。確認メールが届いたら、メール内のリンクを開いてください。';
+      }
+    }else{
+      result=await sb.auth.signInWithPassword({
+        email:email,
+        password:password
+      });
+    }
+
+    if(result.error){
+      document.getElementById('authMsg').textContent=
+        'エラー：'+result.error.message;
+    }
+  });
+}
+
+async function startApp(session){
+  if(!session||starting||
+     (loaded&&authUser&&authUser.id===session.user.id))return;
+
+  starting=true;
+  authUser=session.user;
+
+  var result=await sb.from('baseball_data')
+    .select('data')
+    .eq('id',1)
+    .maybeSingle();
+
+  if(result.error){
+    starting=false;
+    authUser=null;
+    showAuth('データ読み込みエラー：'+result.error.message);
+    return;
+  }
+
+  if(result.data&&result.data.data){
+    S=result.data.data;
+    S.inn=9;
+  }else{
+    var initial=await sb.from('baseball_data').upsert({
+      id:1,
+      data:S,
+      updated_at:new Date().toISOString()
+    },{onConflict:'id'});
+
+    if(initial.error){
+      starting=false;
+      authUser=null;
+      showAuth('初期データ保存エラー：'+initial.error.message);
+      return;
+    }
+  }
+
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+
+  DBR=sb;
+  loaded=true;
+  starting=false;
+  RO=false;
+
+  var box=document.getElementById('authbar');
+  box.innerHTML='<div class="sub" style="padding:8px 12px;display:flex;justify-content:space-between;align-items:center"><span id="authUserLabel"></span><button id="logoutBtn">ログアウト</button></div>';
+  document.getElementById('authUserLabel').textContent=authUser.email;
+  document.getElementById('logoutBtn').onclick=async function(){
+    await sb.auth.signOut();
+  };
+
+  document.getElementById('app').style.display='';
+  document.getElementById('tabs').style.display='';
+
+  if(syncChannel)sb.removeChannel(syncChannel);
+
+  syncChannel=sb.channel('baseball-data-sync')
+    .on('postgres_changes',{
+      event:'*',
+      schema:'public',
+      table:'baseball_data',
+      filter:'id=eq.1'
+    },function(payload){
+      if(dirty)return;
+      var d=payload.new&&payload.new.data;
+      if(d&&d.players&&d.ev){
+        S=JSON.parse(JSON.stringify(d));
+        S.inn=9;
+        try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+        render();
+      }
+    }).subscribe();
+
+  pref();
+  render();
+}
+
+sb.auth.onAuthStateChange(function(event,session){
+  setTimeout(function(){
+    if(session){
+      startApp(session);
+    }else{
+      loaded=false;
+      starting=false;
+      authUser=null;
+      DBR=null;
+      if(syncChannel){
+        sb.removeChannel(syncChannel);
+        syncChannel=null;
+      }
+      showAuth('ログアウトしました。');
+    }
+  },0);
+});
+
+sb.auth.getSession().then(function(result){
+  if(result.data.session){
+    startApp(result.data.session);
+  }else{
+    showAuth();
+  }
+});
+
 <div id="side"></div><nav class="tabs" id="tabs"></nav>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 var KEY='kusayakyu-v1',S=null;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-S=S||{players:[],ev:[],coef:2,n:5};S.inn=9;var tt,DBR=null,pt=null,dirty=false,RO=false;
-var td=new Date(),TODAY=td.getFullYear()+'-'+String(td.getMonth()+1).padStart(2,'0')+'-'+String(td.getDate()).padStart(2,'0');
-var PF={};try{PF=JSON.parse(localStorage.getItem('kusayakyu-pf'))||{}}catch(e){}
-var ui={fr:{},mode:'bat',pcat:'era',psort:'era',tab:'in',pid:null,rbi:0,date:TODAY,period:'all',cat:'avg',rev:false,sort:'ops',del:null,toast:''};
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}push()}
-function push(){if(!DBR)return;dirty=true;clearTimeout(pt);pt=setTimeout(function(){DBR.set(JSON.parse(JSON.stringify(S))).then(function(){dirty=false},function(){dirty=false})},500)}
+S=S||{players:[],ev:[],coef:2,n:5};
+S.inn=9;
+
+var tt,DBR=null,pt=null,dirty=false,RO=false;
+var loaded=false,starting=false,authUser=null,syncChannel=null;
+var SB_URL='https://djbxqthyccsudstxqcbu.supabase.co';
+var SB_KEY='sb_publishable_q-s-J3IYhgEC21xSH325tA_sqCd2p0J';
+var sb=window.supabase.createClient(SB_URL,SB_KEY);
+
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  push();
+}
+
+function push(){
+  if(!DBR||!loaded||!authUser)return;
+  dirty=true;
+  clearTimeout(pt);
+  pt=setTimeout(async function(){
+    var result=await sb.from('baseball_data').upsert({
+      id:1,
+      data:JSON.parse(JSON.stringify(S)),
+      updated_at:new Date().toISOString()
+    },{onConflict:'id'});
+    dirty=false;
+    if(result.error){
+      ui.toast='共有保存に失敗しました。通信状態を確認してください';
+      render();
+    }
+  },500);
+}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 var RES=[['1B','単打','hit',1],['2B','二塁打','hit',2],['3B','三塁打','hit',3],['HR','本塁打','hit',4],['BB','四死球','walk'],['K','三振','out'],['OUT','凡退','out'],['GDP','併殺','out'],['SH','犠打','out'],['SF','犠飛','out']];
 var LBL={};RES.forEach(function(r){LBL[r[0]]=r[1]});LBL.R='得点';LBL.SB='盗塁';
