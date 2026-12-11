@@ -88,206 +88,18 @@ button:disabled{opacity:.5;cursor:default}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.fx,.ball{display:none}}
 </style></head><body>
 <header><div class="hd"><button class="mb" data-a="side" aria-label="メニュー"><svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 5h16M3 11h16M3 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button><h1>草野球成績</h1></div><div class="sum" id="sum"></div></header>
-<div id="authbar"></div>
 <main id="app"></main>
-
-function showAuth(message){
-  document.getElementById('app').style.display='none';
-  document.getElementById('tabs').style.display='none';
-
-  var box=document.getElementById('authbar');
-  box.innerHTML=`
-    <div class="card" style="max-width:440px;margin:20px auto;padding:18px">
-      <h2>草野球成績アプリ ログイン</h2>
-      <form id="authForm">
-        <input id="authEmail" type="email" required
-          placeholder="メールアドレス" style="width:100%;margin-bottom:8px">
-        <input id="authPass" type="password" required minlength="6"
-          placeholder="パスワード（6文字以上）" style="width:100%;margin-bottom:10px">
-        <div class="row">
-          <button type="submit" name="mode" value="login">ログイン</button>
-          <button type="submit" name="mode" value="signup">新規登録</button>
-        </div>
-      </form>
-      <p id="authMsg" class="sub"></p>
-    </div>`;
-
-  document.getElementById('authMsg').textContent=message||'メールアドレスとパスワードを入力してください。';
-
-  document.getElementById('authForm').addEventListener('submit',async function(e){
-    e.preventDefault();
-    var email=document.getElementById('authEmail').value;
-    var password=document.getElementById('authPass').value;
-    var mode=e.submitter.value;
-    var result;
-
-    document.getElementById('authMsg').textContent='処理中...';
-
-    if(mode==='signup'){
-      result=await sb.auth.signUp({
-        email:email,
-        password:password,
-        options:{
-          emailRedirectTo:location.origin+location.pathname
-        }
-      });
-      if(!result.error){
-        document.getElementById('authMsg').textContent=
-          '登録しました。確認メールが届いたら、メール内のリンクを開いてください。';
-      }
-    }else{
-      result=await sb.auth.signInWithPassword({
-        email:email,
-        password:password
-      });
-    }
-
-    if(result.error){
-      document.getElementById('authMsg').textContent=
-        'エラー：'+result.error.message;
-    }
-  });
-}
-
-async function startApp(session){
-  if(!session||starting||
-     (loaded&&authUser&&authUser.id===session.user.id))return;
-
-  starting=true;
-  authUser=session.user;
-
-  var result=await sb.from('baseball_data')
-    .select('data')
-    .eq('id',1)
-    .maybeSingle();
-
-  if(result.error){
-    starting=false;
-    authUser=null;
-    showAuth('データ読み込みエラー：'+result.error.message);
-    return;
-  }
-
-  if(result.data&&result.data.data){
-    S=result.data.data;
-    S.inn=9;
-  }else{
-    var initial=await sb.from('baseball_data').upsert({
-      id:1,
-      data:S,
-      updated_at:new Date().toISOString()
-    },{onConflict:'id'});
-
-    if(initial.error){
-      starting=false;
-      authUser=null;
-      showAuth('初期データ保存エラー：'+initial.error.message);
-      return;
-    }
-  }
-
-  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
-
-  DBR=sb;
-  loaded=true;
-  starting=false;
-  RO=false;
-
-  var box=document.getElementById('authbar');
-  box.innerHTML='<div class="sub" style="padding:8px 12px;display:flex;justify-content:space-between;align-items:center"><span id="authUserLabel"></span><button id="logoutBtn">ログアウト</button></div>';
-  document.getElementById('authUserLabel').textContent=authUser.email;
-  document.getElementById('logoutBtn').onclick=async function(){
-    await sb.auth.signOut();
-  };
-
-  document.getElementById('app').style.display='';
-  document.getElementById('tabs').style.display='';
-
-  if(syncChannel)sb.removeChannel(syncChannel);
-
-  syncChannel=sb.channel('baseball-data-sync')
-    .on('postgres_changes',{
-      event:'*',
-      schema:'public',
-      table:'baseball_data',
-      filter:'id=eq.1'
-    },function(payload){
-      if(dirty)return;
-      var d=payload.new&&payload.new.data;
-      if(d&&d.players&&d.ev){
-        S=JSON.parse(JSON.stringify(d));
-        S.inn=9;
-        try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
-        render();
-      }
-    }).subscribe();
-
-  pref();
-  render();
-}
-
-sb.auth.onAuthStateChange(function(event,session){
-  setTimeout(function(){
-    if(session){
-      startApp(session);
-    }else{
-      loaded=false;
-      starting=false;
-      authUser=null;
-      DBR=null;
-      if(syncChannel){
-        sb.removeChannel(syncChannel);
-        syncChannel=null;
-      }
-      showAuth('ログアウトしました。');
-    }
-  },0);
-});
-
-sb.auth.getSession().then(function(result){
-  if(result.data.session){
-    startApp(result.data.session);
-  }else{
-    showAuth();
-  }
-});
-
 <div id="side"></div><nav class="tabs" id="tabs"></nav>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 var KEY='kusayakyu-v1',S=null;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
-S=S||{players:[],ev:[],coef:2,n:5};
-S.inn=9;
-
-var tt,DBR=null,pt=null,dirty=false,RO=false;
-var loaded=false,starting=false,authUser=null,syncChannel=null;
-var SB_URL='https://djbxqthyccsudstxqcbu.supabase.co';
-var SB_KEY='sb_publishable_q-s-J3IYhgEC21xSH325tA_sqCd2p0J';
-var sb=window.supabase.createClient(SB_URL,SB_KEY);
-
-function save(){
-  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
-  push();
-}
-
-function push(){
-  if(!DBR||!loaded||!authUser)return;
-  dirty=true;
-  clearTimeout(pt);
-  pt=setTimeout(async function(){
-    var result=await sb.from('baseball_data').upsert({
-      id:1,
-      data:JSON.parse(JSON.stringify(S)),
-      updated_at:new Date().toISOString()
-    },{onConflict:'id'});
-    dirty=false;
-    if(result.error){
-      ui.toast='共有保存に失敗しました。通信状態を確認してください';
-      render();
-    }
-  },500);
-}
+S=S||{players:[],ev:[],coef:2,n:5};S.inn=9;var tt,DBR=null,pt=null,dirty=false,RO=false;
+var td=new Date(),TODAY=td.getFullYear()+'-'+String(td.getMonth()+1).padStart(2,'0')+'-'+String(td.getDate()).padStart(2,'0');
+var PF={};try{PF=JSON.parse(localStorage.getItem('kusayakyu-pf'))||{}}catch(e){}
+var ui={fr:{},mode:'bat',pcat:'era',psort:'era',tab:'in',pid:null,rbi:0,date:TODAY,period:'all',cat:'avg',rev:false,sort:'ops',del:null,toast:''};
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}push()}
+function push(){if(!DBR)return;dirty=true;clearTimeout(pt);pt=setTimeout(doSync,400)}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 var RES=[['1B','単打','hit',1],['2B','二塁打','hit',2],['3B','三塁打','hit',3],['HR','本塁打','hit',4],['BB','四死球','walk'],['K','三振','out'],['OUT','凡退','out'],['GDP','併殺','out'],['SH','犠打','out'],['SF','犠飛','out']];
 var LBL={};RES.forEach(function(r){LBL[r[0]]=r[1]});LBL.R='得点';LBL.SB='盗塁';
@@ -861,7 +673,7 @@ function vIn(){
   }
   if(0)h+='<div class="card"><h2>選手を追加</h2><div class="row"><input id="nm" placeholder="名前" size="10"><input id="no" placeholder="背番号" size="5" inputmode="numeric"><button data-a="add" class="chip on">追加</button></div>';
   if(0){h+='<div style="margin-top:12px" class="sub">登録済み(削除すると記録も消えます)</div>'+S.players.map(function(p){return'<div class="log"><span>'+(p.no?'#'+esc(p.no)+' ':'')+esc(p.name)+'</span>'+(ui.del==p.id?'<button class="danger" data-a="del2" data-v="'+p.id+'">本当に削除</button>':'<button data-a="del" data-v="'+p.id+'">削除</button>')+'</div>'}).join('')}
-  h+='</div><div class="card"><h2>バックアップ(機種変更や念のため)</h2><div class="row"><button data-a="bk">データを書き出す</button><button data-a="imp">貼り付けて読み込む</button></div>'+(ui.bk!=null?'<textarea id="bk" rows="5" style="width:100%;margin-top:8px;border:1px solid var(--ln);border-radius:4px;background:var(--sf);color:inherit;padding:8px" placeholder="書き出した文章を保存しておき、読み込むときはここに貼り付けます">'+esc(ui.bk)+'</textarea>':'')+'</div>';
+  h+='</div><div class="card"><h2>バックアップ(機種変更や念のため)</h2><div class="row"><button data-a="bk">データを書き出す</button><button data-a="imp">貼り付けて読み込む</button></div>'+(ui.bk!=null?'<textarea id="bk" rows="5" style="width:100%;margin-top:8px;border:1px solid var(--ln);border-radius:4px;background:var(--sf);color:inherit;padding:8px" placeholder="書き出した文章を保存しておき、読み込むときはここに貼り付けます">'+esc(typeof ui.bk=='string'?ui.bk:'')+'</textarea>':'')+'</div>';
   return h;
 }
 function pn(id){var p=S.players.filter(function(x){return x.id==id})[0];return p?p.name:'(削除済み)'}
@@ -948,7 +760,7 @@ document.addEventListener('click',function(ev){
   else if(a=='mode'){ui.mode=v;ui.toast=''}
   else if(a=='sel'){ui.sel=v||null;if(v)window.scrollTo(0,0)}
   else if(a=='bk')ui.bk=JSON.stringify(S);
-  else if(a=='imp'){var x=document.getElementById('bk');if(!x)ui.bk='';else{try{var d=JSON.parse(x.value);if(d.players&&d.ev){S=d;S.inn=9;save();ui.bk=null;ui.toast='読み込みました'}else ui.toast='形式が違います'}catch(z){ui.toast='読み込めませんでした'}}}
+  else if(a=='imp'){var x=document.getElementById('bk');if(!x){ui.bk='';ui.toast='入力欄に貼り付けて、もう一度押してください'}else{try{var tx=x.value,i0=tx.indexOf('{'),i1=tx.lastIndexOf('}');if(i0<0||i1<i0){ui.toast='データが見つかりません(空か、途中で切れています)'}else{var d=JSON.parse(tx.slice(i0,i1+1));if(d.players&&d.ev){S=d;S.inn=9;save();ui.bk=null;ui.toast='読み込みました(打席'+d.ev.length+'件・選手'+d.players.length+'人)'}else ui.toast='形式が違います(playersとevが必要です)'}}catch(z){ui.toast='読み込めませんでした: '+z.message}}}
   else return;
   render();
 });
@@ -968,7 +780,73 @@ document.addEventListener('change',function(ev){
   if(t.dataset.a=='inn'){S.inn=Math.max(1,parseInt(t.value)||7);save();render()}
 });
 pref();render();
-try{claude.use('db').then(function(db){if(!db)return;var r=db.doc('app/state');DBR=r;
-  r.onSnapshot(function(snap){if(dirty)return;if(snap.exists){var d=snap.data();if(d&&d.players&&d.ev&&JSON.stringify(d)!=JSON.stringify(S)){S=JSON.parse(JSON.stringify(d));S.inn=9;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render()}}else push()},function(){});
-  claude.use('user').then(function(u){if(!u)return;u.can('data.write').then(function(c){if(c===false){RO=true;ui.tab='st';render()}})})})}catch(e){}
+
+/* ===== Supabase 共有 ===== */
+var SB_URL='https://YOUR-PROJECT.supabase.co',SB_KEY='YOUR-ANON-KEY';
+var SB=null,last={},metaStr='',first=true,pullT=null,busy=false;
+function cj(o){if(o===null||typeof o!=='object')return JSON.stringify(o);if(Array.isArray(o))return '['+o.map(cj).join(',')+']';return '{'+Object.keys(o).filter(function(k){return o[k]!==undefined}).sort().map(function(k){return JSON.stringify(k)+':'+cj(o[k])}).join(',')+'}'}
+function metaOf(){var m={};Object.keys(S).forEach(function(k){if(k!='ev')m[k]=S[k]});return m}
+function evKey(e){return (parseFloat(e.id)||0)}
+function doSync(){
+  if(!SB)return;
+  S.ev.forEach(function(e){if(!e.id)e.id=Date.now()+'-'+Math.random().toString(36).slice(2,6)});
+  var cur={},up=[],del=[],ps=[];
+  S.ev.forEach(function(e){cur[e.id]=cj(e)});
+  Object.keys(cur).forEach(function(id){if(last[id]!==cur[id])up.push({id:id,data:JSON.parse(cur[id])})});
+  Object.keys(last).forEach(function(id){if(!(id in cur))del.push(id)});
+  var m=cj(metaOf());
+  if(up.length)ps.push(SB.from('events').upsert(up));
+  if(del.length)ps.push(SB.from('events').delete().in('id',del));
+  if(m!==metaStr)ps.push(SB.from('meta').upsert({id:'main',data:JSON.parse(m)}));
+  if(!ps.length){dirty=false;return}
+  Promise.all(ps).then(function(rs){
+    if(rs.some(function(r){return r.error})){clearTimeout(pt);pt=setTimeout(doSync,3000);return}
+    up.forEach(function(u){last[u.id]=cur[u.id]});del.forEach(function(id){delete last[id]});metaStr=m;
+    if(cj(metaOf())===metaStr&&S.ev.every(function(e){return last[e.id]===cj(e)}))dirty=false;
+  },function(){clearTimeout(pt);pt=setTimeout(doSync,3000)});
+}
+function fetchEvents(){
+  var out=[];
+  function page(from){return SB.from('events').select('id,data').order('id').range(from,from+999).then(function(r){
+    if(r.error)throw r.error;out=out.concat(r.data);return r.data.length==1000?page(from+1000):out})}
+  return page(0);
+}
+function pull(){
+  if(!SB||busy)return;busy=true;
+  Promise.all([fetchEvents(),SB.from('meta').select('data').eq('id','main').maybeSingle()]).then(function(res){
+    busy=false;var rows=res[0],mr=res[1];if(mr.error)throw mr.error;
+    var before=cj(S);
+    var remote={};rows.forEach(function(r){remote[r.id]=r.data});
+    var empty=!rows.length&&!mr.data;
+    var wasFirst=first;
+    if(first&&!empty){S.ev=[];last={}}
+    first=false;
+    var curMap={};S.ev.forEach(function(e){curMap[e.id]=e});
+    var next=[],nlast={};
+    Object.keys(remote).forEach(function(id){
+      var loc=curMap[id];
+      if(loc&&last[id]!==cj(loc)){next.push(loc);nlast[id]=last[id]}            /* 自分の未送信の変更を優先 */
+      else if(!loc&&(id in last)){}                                                /* 自分が削除→送信待ち */
+      else{next.push(remote[id]);nlast[id]=cj(remote[id])}
+    });
+    S.ev.forEach(function(e){if(!(e.id in remote)&&!(e.id in last))next.push(e)});   /* 自分の新規(未送信) */
+    next.sort(function(x,y){return (evKey(x)-evKey(y))||(String(x.id)<String(y.id)?-1:1)});
+    S.ev=next;last=nlast;
+    if(mr.data&&mr.data.data&&((wasFirst&&!empty)||cj(metaOf())===metaStr)){var md=mr.data.data;var ev=S.ev;S=md;S.ev=ev;S.inn=9;metaStr=cj(metaOf())}
+    DBR=true;
+    try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+    if(cj(S)!==before)render();
+    doSync();
+  }).catch(function(){busy=false});
+}
+function sched(){clearTimeout(pullT);pullT=setTimeout(pull,300)}
+try{
+  if(window.supabase&&SB_URL.indexOf('YOUR-')<0){
+    SB=window.supabase.createClient(SB_URL,SB_KEY);
+    SB.channel('kusayakyu').on('postgres_changes',{event:'*',schema:'public',table:'events'},sched).on('postgres_changes',{event:'*',schema:'public',table:'meta'},sched).subscribe();
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)sched()});
+    window.addEventListener('online',sched);
+    pull();
+  }
+}catch(e){}
 </script></body></html>
